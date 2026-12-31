@@ -103,8 +103,11 @@ svcm_step2_post_summary <- function(
       by_rid = TRUE,
       size_min_bp = 0L,
       match_variant_specific = TRUE,
-      ro_thresh = ro_min,
-      genome_len = L
+      # sv_rec2() takes ro_thresh_noninsert, not ro_thresh: the abbreviation is
+      # ambiguous with ro_thresh_inv, so partial matching errored rather than
+      # resolving. It also has no genome_len parameter and no circular branch,
+      # which is why the SR rows are canonicalised to the short arc just above.
+      ro_thresh_noninsert = ro_min
     ) %>%
       dplyr::mutate(motif_uid = paste0("MOTIF|SR|", .data$recurrence_group))
   }

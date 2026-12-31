@@ -3,19 +3,6 @@
 # Replichore domains and the five SV classes; SV aggregation and grouping.
 # ==========================================================================
 
-assign_domains <- 
-  function(midpoints, genome_length) {
-    
-    pct <- (midpoints / genome_length) * 100
-    
-    case_when(
-      pct > 87.5 | pct <= 12.5   ~ "O",
-      pct > 12.5  & pct <= 37.5  ~ "R",
-      pct > 37.5  & pct <= 62.5  ~ "T",
-      pct > 62.5  & pct <= 87.5  ~ "L",
-      TRUE ~ NA_character_
-    )
-  }
 
 delta_indels <- function(
     delta_table,
@@ -983,137 +970,96 @@ delta_structural_rearrangements <- function(
   res
 }
 
+#' Detect inversions within or outside structural rearrangement windows.
+#'
+#' @param delta_table Delta tibble or path
+#' @param delta_SR Output from delta_structural_rearrangements()
+#' @param symmetric_window Fraction of genome for symmetric threshold
+#' @param include_outside Include inversions outside all SR windows
+#' @param fully_contained Require full containment in SR window
+#' @param min_inv_bp Minimum inversion size
 delta_substructural_inversions <- function(
     delta_table,
     delta_SR,
     symmetric_window = 0.10,
-    include_outside = TRUE,
-    fully_contained = TRUE,
-    min_inv_bp = 1000
+    include_outside  = TRUE,
+    fully_contained  = TRUE,
+    min_inv_bp       = 1000
 ) {
-  # Empty output template
   empty_out <- function() {
-    tibble::tibble(
-      rid = character(),
-      qid = character(),
-      start = double(),
-      end = double(),
-      width = double(),
-      meanlen = double(),
-      variant = character(),
-      variant_specific = character(),
-      context = character()
-    )
+    tibble::tibble(rid = character(), qid = character(),
+                   start = double(), end = double(), width = double(),
+                   meanlen = double(), variant = character(),
+                   variant_specific = character(), context = character())
   }
-  
-  # ---- Load & normalize ----
+
   dt <- if (is.character(delta_table)) read_delta(delta_table) else delta_table
   if (is.null(dt) || !nrow(dt)) return(empty_out())
-  
-  # Normalize coordinates
+
   dt <- dt %>%
     dplyr::mutate(
-      qs2 = pmin(qs, qe),
-      qe2 = pmax(qs, qe),
-      rs = as.numeric(rs),
-      re = as.numeric(re),
-      qs = as.numeric(qs),
-      qe = as.numeric(qe),
+      qs2 = pmin(qs, qe), qe2 = pmax(qs, qe),
+      rs = as.numeric(rs), re = as.numeric(re),
+      qs = as.numeric(qs), qe = as.numeric(qe),
       width = re - rs + 1
     ) %>%
     dplyr::filter(re > rs)
-  
-  # Ensure meanlen exists
-  if (!"meanlen" %in% names(dt)) {
+
+  if (!"meanlen" %in% names(dt))
     dt <- dt %>% dplyr::mutate(meanlen = (width + abs(qe2 - qs2)) / 2)
-  }
-  
-  # Ensure X_dist exists
   if (!"X_dist" %in% names(dt)) {
-    if ("fwd_dist" %in% names(dt) || "rev_dist" %in% names(dt)) {
-      dt <- dt %>% 
-        dplyr::mutate(X_dist = dplyr::coalesce(fwd_dist, rev_dist, 0))
-    } else {
-      warning("X_dist not found - setting to 0")
+    if ("fwd_dist" %in% names(dt) || "rev_dist" %in% names(dt))
+      dt <- dt %>% dplyr::mutate(X_dist = dplyr::coalesce(fwd_dist, rev_dist, 0))
+    else
       dt <- dt %>% dplyr::mutate(X_dist = 0)
-    }
   }
-  
-  # Infer rlen if missing
-  if (!"rlen" %in% names(dt) || is.na(dt$rlen[1])) {
-    dt <- dt %>%
-      dplyr::group_by(rid) %>%
-      dplyr::mutate(rlen = max(re, na.rm = TRUE)) %>%
-      dplyr::ungroup()
-  }
-  
+  if (!"rlen" %in% names(dt) || is.na(dt$rlen[1]))
+    dt <- dt %>% dplyr::group_by(rid) %>% dplyr::mutate(rlen = max(re, na.rm = TRUE)) %>% dplyr::ungroup()
+
   localized_threshold <- round(symmetric_window * dt$rlen[1])
-  
-  # ---- Early exit if no SR ----
+
+  # No SR → all inversions are outside
   if (is.null(delta_SR) || !nrow(delta_SR)) {
-    invs <- dt %>%
-      dplyr::filter(strand == "-", width >= min_inv_bp) %>%
-      dplyr::mutate(
-        variant = dplyr::if_else(
-          X_dist < localized_threshold, 
-          "Substructural_inversion",
-          "Substructural_inversion"
-        ),
-        variant_specific = dplyr::if_else(
-          X_dist < localized_threshold,
-          "symmetric",
-          "localized"
-        ),
-        context = "outside_all_SR"
-      ) %>%
-      dplyr::select(rid, qid, start = rs, end = re, width, meanlen, variant, variant_specific, context)
-    return(invs)
-  }
-  
-  # ---- Prepare SR windows ----
-  sr <- delta_SR %>%
-    dplyr::filter(variant_specific %in% c("symmetric_outer", "localized", "symmetric_single")) %>%
-    dplyr::transmute(
-      sr_id = dplyr::row_number(),
-      sr_rs = start,
-      sr_re = end,
-      sr_strand = strand,
-      sr_variant = variant_specific
-    ) %>%
-    dplyr::arrange(sr_rs)
-  
-  if (!nrow(sr)) {
-    invs <- dt %>%
+    return(dt %>%
       dplyr::filter(strand == "-", width >= min_inv_bp) %>%
       dplyr::mutate(
         variant = "Substructural_inversion",
-        variant_specific = dplyr::if_else(
-          X_dist < localized_threshold,
-          "symmetric",
-          "localized"
-        ),
+        variant_specific = dplyr::if_else(X_dist < localized_threshold, "symmetric", "localized"),
         context = "outside_all_SR"
       ) %>%
-      dplyr::select(rid, qid, start = rs, end = re, width, meanlen, variant, variant_specific, context)
-    return(invs)
+      dplyr::select(rid, qid, start = rs, end = re, width, meanlen, variant, variant_specific, context))
   }
-  
-  # ---- 1) Inside SR (substructural events) ----
+
+  sr <- delta_SR %>%
+    dplyr::filter(variant_specific %in% c("symmetric_outer", "localized", "symmetric_single",
+                                           "outer", "inner_compound_all")) %>%
+    dplyr::transmute(sr_id = dplyr::row_number(), sr_rs = start, sr_re = end,
+                     sr_strand = strand, sr_variant = variant_specific) %>%
+    dplyr::arrange(sr_rs)
+
+  if (!nrow(sr)) {
+    return(dt %>%
+      dplyr::filter(strand == "-", width >= min_inv_bp) %>%
+      dplyr::mutate(
+        variant = "Substructural_inversion",
+        variant_specific = dplyr::if_else(X_dist < localized_threshold, "symmetric", "localized"),
+        context = "outside_all_SR"
+      ) %>%
+      dplyr::select(rid, qid, start = rs, end = re, width, meanlen, variant, variant_specific, context))
+  }
+
+  # Inside SR
   dt_sr <- dt %>%
     dplyr::mutate(seg_id = dplyr::row_number()) %>%
     tidyr::crossing(sr) %>%
     dplyr::filter(
-      if (fully_contained) {
-        rs >= sr_rs & re <= sr_re
-      } else {
-        pmax(rs, sr_rs) <= pmin(re, sr_re)
-      }
+      if (fully_contained) rs >= sr_rs & re <= sr_re else pmax(rs, sr_rs) <= pmin(re, sr_re)
     ) %>%
     dplyr::filter(strand != sr_strand) %>%
     dplyr::group_by(seg_id) %>%
     dplyr::slice_min(order_by = (sr_re - sr_rs), n = 1, with_ties = FALSE) %>%
     dplyr::ungroup()
-  
+
   inside_calls <- dt_sr %>%
     dplyr::distinct(seg_id, .keep_all = TRUE) %>%
     dplyr::filter(width >= min_inv_bp) %>%
@@ -1129,8 +1075,8 @@ delta_substructural_inversions <- function(
       context = "inside_SR"
     ) %>%
     dplyr::select(rid, qid, start = rs, end = re, width, meanlen, variant, variant_specific, context)
-  
-  # ---- 2) Outside all SR (optional) ----
+
+  # Outside SR
   outside_calls <- tibble::tibble()
   if (include_outside) {
     ovlp <- dt %>%
@@ -1140,26 +1086,21 @@ delta_substructural_inversions <- function(
       dplyr::mutate(overlap = pmax(rs, sr_rs) <= pmin(re, sr_re)) %>%
       dplyr::group_by(seg_id) %>%
       dplyr::summarise(any_overlap = any(overlap), .groups = "drop")
-    
+
     outside_ids <- ovlp %>% dplyr::filter(!any_overlap) %>% dplyr::pull(seg_id)
-    
+
     outside_calls <- dt %>%
       dplyr::filter(strand == "-") %>%
       dplyr::mutate(seg_id = dplyr::row_number()) %>%
       dplyr::filter(seg_id %in% outside_ids, width >= min_inv_bp) %>%
       dplyr::mutate(
         variant = "Substructural_inversion",
-        variant_specific = dplyr::if_else(
-          X_dist < localized_threshold,
-          "symmetric",
-          "localized"
-        ),
+        variant_specific = dplyr::if_else(X_dist < localized_threshold, "symmetric", "localized"),
         context = "outside_all_SR"
       ) %>%
       dplyr::select(rid, qid, start = rs, end = re, width, meanlen, variant, variant_specific, context)
   }
-  
-  # ---- Combine & deduplicate ----
+
   dplyr::bind_rows(inside_calls, outside_calls) %>%
     dplyr::distinct(start, end, rid, qid, variant, context, .keep_all = TRUE) %>%
     dplyr::arrange(start)
@@ -1274,102 +1215,81 @@ delta_all_SVs <- function(
   return(all_SVs)
 }
 
-get_all_SVs <- 
-  function(alignment_directory, species_name) {
-    
-    all_delta_filt_files <- 
-      list.files(
-        alignment_directory,
-        full.names = TRUE, pattern = "filtered.delta"
-      )
-    
-    all_delta_unfilt_files <- 
-      list.files(
-        sprintf("%s/unfiltered", alignment_directory),
-        full.names = TRUE
-      )
-    
-    filt_basenames  <- basename(all_delta_filt_files)
-    filt_core_names <- sub("_filtered\\.delta$", "", filt_basenames)
-    
-    unfilt_basenames  <- basename(all_delta_unfilt_files)
-    unfilt_core_names <- sub("\\.delta$", "", unfilt_basenames)
-    
-    unfilt_lookup <- setNames(all_delta_unfilt_files, unfilt_core_names)
-    
-    n <- length(all_delta_filt_files)
-    all_res <- vector("list", n)
-    
-    pb <- txtProgressBar(min = 1, max = n, style = 3)
-    
-    for (i in 1:n) {
-      core_name <- filt_core_names[i]
-      filtered_delta <- all_delta_filt_files[i]
-      
-      if (!core_name %in% names(unfilt_lookup)) {
-        warning(
-          sprintf(
-            "No unfiltered file found for %s, skipping...", 
-            filtered_delta
-          )
-        )
-        next
-      }
-      unfiltered_delta <- unfilt_lookup[[core_name]]
-      
-      all_res[[i]] <- 
-        delta_all_SVs(
-          delta_file = filtered_delta, 
-          unfiltered_delta_file = unfiltered_delta,
-          species_name = species_name
-        )
-      
-      setTxtProgressBar(pb, i)
-    }
-    
-    close(pb)
-    
-    return(bind_rows(Filter(Negate(is.null), all_res)))
+
+#' Motif-slot clustering: group SVs by strict positional reciprocal overlap
+#'
+#' PRIMARY recurrence method for Chapter 2 SV-space analysis. Groups SVs into
+#' positionally equivalent "locus slots" on the reference genome using strict
+#' geometric reciprocal overlap. Each group represents a single motif position
+#' — "the same rearrangement at the same place."
+#'
+#' Use this for:
+#'   - Building presence/absence matrices (motif × genome)
+#'   - Defining recurrence in the thesis sense ("positionally equivalent rearrangements")
+#'   - Results that are stable within rid × type strata
+#'
+#' For population-level sensitivity analysis with type-aware tolerances,
+#' see \code{\link{sv_rec2}} instead (complementary, not interchangeable).
+#'
+#' Supports circular genomes via genome_len parameter (creates shifted-range
+#' duplicates to catch wraparound overlaps).
+#'
+#' @param sv_tib Data frame with start, end, width columns
+#' @param min_overlap_bp Minimum overlap in bp
+#' @param ro_min Minimum reciprocal overlap fraction (default 0.95 = strict)
+#' @param genome_len Optional genome length for circular coordinate wrapping
+#' @return Input tibble with sv_group and group_size columns added
+group_svs <- function(sv_tib, min_overlap_bp = 1L, ro_min = 0.95, genome_len = NULL) {
+  stopifnot(all(c("start","end","width") %in% names(sv_tib)))
+  if (!requireNamespace("IRanges", quietly = TRUE)) stop("Need IRanges")
+  if (!requireNamespace("igraph", quietly = TRUE)) stop("Need igraph")
+
+  n0 <- nrow(sv_tib)
+  if (n0 == 0L) return(sv_tib)
+
+  start <- as.integer(sv_tib$start); end <- as.integer(sv_tib$end); w <- as.integer(sv_tib$width)
+  ok <- !is.na(start) & !is.na(end) & !is.na(w) & (w > 0L)
+  sv_tib <- sv_tib[ok, , drop = FALSE]
+  start <- start[ok]; end <- end[ok]; w <- w[ok]
+  n <- nrow(sv_tib)
+  if (n == 0L) return(sv_tib)
+
+  if (is.null(genome_len)) {
+    ok2 <- (start <= end)
+    sv_tib <- sv_tib[ok2, , drop = FALSE]; start <- start[ok2]; end <- end[ok2]; w <- w[ok2]
+    n <- nrow(sv_tib); if (n == 0L) return(sv_tib)
+    rng <- IRanges::IRanges(start = start, end = end)
+    idx_map <- seq_len(n)
+  } else {
+    genome_len <- as.integer(genome_len); stopifnot(genome_len > 0L)
+    is_wrap <- start > end
+    end_u <- end; end_u[is_wrap] <- end_u[is_wrap] + genome_len
+    rng_base  <- IRanges::IRanges(start = start, end = end_u)
+    rng_shift <- IRanges::shift(rng_base, genome_len)
+    rng <- c(rng_base, rng_shift)
+    idx_map <- c(seq_len(n), seq_len(n))
   }
 
-group_svs <- function(sv_tib, min_overlap_bp = 1L, ro_min = 0.95) {
-  stopifnot(all(c("start","end","width") %in% names(sv_tib)))
-  n <- nrow(sv_tib); if (n == 0L) return(sv_tib)
-  
-  start <- as.integer(sv_tib$start)
-  end   <- as.integer(sv_tib$end)
-  w     <- as.integer(sv_tib$width)
-  
-  ok <- !is.na(start) & !is.na(end) & !is.na(w) & (start <= end) & (w > 0L)
-  sv_tib <- sv_tib[ok, , drop = FALSE]; start <- start[ok]; end <- end[ok]; w <- w[ok]
-  n <- nrow(sv_tib); if (n == 0L) return(sv_tib)
-  
-  rng  <- IRanges::IRanges(start = start, end = end)
   hits <- IRanges::findOverlaps(rng, drop.self = TRUE, drop.redundant = TRUE)
-  
-  if (length(hits) == 0L) {
+  if (!length(hits)) {
     sv_tib$sv_group <- seq_len(n); sv_tib$group_size <- 1L; return(sv_tib)
   }
-  
-  i <- as.integer(S4Vectors::queryHits(hits))
-  j <- as.integer(S4Vectors::subjectHits(hits))
-  
-  # overlap (bp) on original ranges
-  ovl <- pmax.int(0L, pmin(end[i], end[j]) - pmax(start[i], start[j]) + 1L)
-  ro  <- pmin(ovl / w[i], ovl / w[j])
-  
+
+  qi <- as.integer(S4Vectors::queryHits(hits)); sj <- as.integer(S4Vectors::subjectHits(hits))
+  i0 <- idx_map[qi]; j0 <- idx_map[sj]
+  keep_pair <- i0 != j0
+  qi <- qi[keep_pair]; sj <- sj[keep_pair]; i0 <- i0[keep_pair]; j0 <- j0[keep_pair]
+  if (!length(i0)) { sv_tib$sv_group <- seq_len(n); sv_tib$group_size <- 1L; return(sv_tib) }
+
+  r_start <- IRanges::start(rng); r_end <- IRanges::end(rng)
+  ovl <- pmax.int(0L, pmin(r_end[qi], r_end[sj]) - pmax(r_start[qi], r_start[sj]) + 1L)
+  ro  <- pmin(ovl / w[i0], ovl / w[j0])
   keep <- (ovl >= min_overlap_bp) & (ro >= ro_min)
-  if (!any(keep)) {
-    sv_tib$sv_group <- seq_len(n); sv_tib$group_size <- 1L; return(sv_tib)
-  }
-  
+  if (!any(keep)) { sv_tib$sv_group <- seq_len(n); sv_tib$group_size <- 1L; return(sv_tib) }
+
   g <- igraph::make_empty_graph(n = n, directed = FALSE)
-  igraph::V(g)$name <- as.character(seq_len(n))
-  g <- igraph::add_edges(g, as.vector(rbind(i[keep], j[keep])))
-  
-  memb <- igraph::components(g)$membership
-  grp  <- as.integer(memb[seq_len(n)])
-  
+  g <- igraph::add_edges(g, as.vector(rbind(i0[keep], j0[keep])))
+  grp <- as.integer(igraph::components(g)$membership)
   sv_tib$sv_group <- grp
   sizes <- tabulate(grp, nbins = max(grp, na.rm = TRUE))
   sv_tib$group_size <- sizes[grp]

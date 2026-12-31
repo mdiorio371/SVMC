@@ -6,29 +6,6 @@
 # Note: the simpler duplicate mash_commands() was removed; the general
 # version (files/threads/sketch_size/msh_name args) is kept.
 
-get_dists <- 
-  function(distance_matrix){
-    diag(distance_matrix) <- NA
-    sequence_averages <- rowMeans(distance_matrix, na.rm = TRUE)
-    all_distances <- as.vector(distance_matrix)
-    all_distances <- 
-      lapply(all_distances, function(x){x[!is.na(x)]})
-    #!all_distances[!is.na(all_distances)]  # Remove NA values
-    overall_mean_distance <-
-      mean(unlist(all_distances))
-    #lapply(all_distances, mean)
-    #mean(all_distances)
-    difference_from_mean <- sequence_averages - overall_mean_distance
-    
-    distance_table <- 
-      tibble(
-        Sequence = names(sequence_averages), 
-        Sequence_mean_distance = sequence_averages, 
-        Mean_distance = overall_mean_distance,
-        Difference_from_Mean = difference_from_mean
-      )
-    return(distance_table)
-  }
 
 mash_commands <- function(species_name,
                           identity_dir,
