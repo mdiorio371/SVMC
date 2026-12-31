@@ -3,36 +3,46 @@
 # KDE peak assignment and recursive Gaussian-mixture mode finding.
 # ==========================================================================
 
-assign_kde_peaks <- function(df, core_thresh = 0.1, shoulder_thresh = 0.3) {
+#' Multi-peak assignment using KDE local maxima (no external deps)
+#'
+#' @param df Data frame with a `width` column
+#' @param core_thresh Log10 distance threshold for "core" zone
+#' @param shoulder_thresh Log10 distance threshold for "shoulder" zone
+#' @param bw Bandwidth for KDE
+#' @param min_peak_distance Minimum distance between detected peaks
+#' @return Annotated data frame with mode_group, zone, etc.
+assign_kde_peaks <- function(df, core_thresh = 0.1, shoulder_thresh = 0.3,
+                             bw = "nrd0", min_peak_distance = 5L) {
   if (nrow(df) < 5 || !"width" %in% names(df)) return(NULL)
-  
-  df <- df %>%
-    filter(!is.na(width)) %>%
-    mutate(log_length = log10(width + 1))
-  
-  kde <- density(df$log_length, bw = "nrd0")
-  peaks <- findpeaks(kde$y, minpeakdistance = 5)
-  if (is.null(peaks)) return(NULL)
-  
-  peak_pos <- kde$x[peaks[, 2]]
+
+  d <- df %>%
+    dplyr::filter(!is.na(.data$width)) %>%
+    dplyr::mutate(log_length = log10(.data$width + 1))
+
+  kde <- stats::density(d$log_length, bw = bw)
+  pk_idx <- .find_local_maxima(kde$y, min_peak_distance = min_peak_distance)
+  if (!length(pk_idx)) return(NULL)
+
+  peak_pos <- kde$x[pk_idx]
   peak_ids <- paste0("Peak_", seq_along(peak_pos))
-  
-  df %>%
-    rowwise() %>%
-    mutate(
-      nearest = which.min(abs(log_length - peak_pos)),
-      mode_group = peak_ids[nearest],
-      mode_mean_log = peak_pos[nearest],
-      mode_mean_bp  = 10^mode_mean_log,
-      log_distance  = abs(log_length - mode_mean_log),
-      zone = case_when(
-        log_distance <= core_thresh ~ "core",
-        log_distance <= shoulder_thresh ~ "shoulder",
-        TRUE ~ "outlier"
-      ),
-      n_modes = length(peak_pos)
-    ) %>%
-    ungroup()
+
+  nearest <- vapply(d$log_length, function(z) which.min(abs(z - peak_pos)), integer(1))
+  mode_mean_log <- peak_pos[nearest]
+  log_dist <- abs(d$log_length - mode_mean_log)
+
+  dplyr::mutate(
+    d,
+    mode_group    = peak_ids[nearest],
+    mode_mean_log = mode_mean_log,
+    mode_mean_bp  = 10^mode_mean_log,
+    log_distance  = log_dist,
+    zone = dplyr::case_when(
+      log_dist <= core_thresh ~ "core",
+      log_dist <= shoulder_thresh ~ "shoulder",
+      TRUE ~ "outlier"
+    ),
+    n_modes = length(peak_pos)
+  )
 }
 
 recursive_gmm <- function(

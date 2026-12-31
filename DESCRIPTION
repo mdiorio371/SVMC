@@ -1,7 +1,7 @@
 Package: SVMC
 Type: Package
 Title: Structural Variant Mapping and Characterization for Bacterial Genomes
-Version: 0.1.0
+Version: 0.1.1
 Authors@R: 
     person("Matthew", "D'Iorio", email = "matthew.diorio@mail.mcgill.ca",
            role = c("aut", "cre"))
@@ -31,6 +31,8 @@ Imports:
     ape
 Suggests:
     cluster,
+    Matrix,
+    vegan,
     Biostrings,
     IRanges,
     GenomicRanges,
