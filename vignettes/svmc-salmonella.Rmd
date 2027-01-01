@@ -93,11 +93,10 @@ state we compute precision (do carriers belong to one serovar?) and recall (does
 the state capture that serovar?).
 
 ```{r validation}
-state_map <- c(
-  "MOTIF|Structural_rearrangement|1"  = "A",   # 0.86 Mbp
-  "MOTIF|Structural_rearrangement|16" = "B",   # 0.55 Mbp
-  "MOTIF|Structural_rearrangement|19" = "C"    # 1.53 Mbp
-)
+# motif UIDs are renumbered whenever the grouping changes, so take them from the
+# data rather than typing them in
+focal     <- ex$focal_meta %>% filter(expected == "exclusive")
+state_map <- setNames(focal$state, focal$motif_uid)
 
 lineage_map <- list(
   "Typhi"        = list(state = "B",

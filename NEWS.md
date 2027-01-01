@@ -1,3 +1,17 @@
+# SVMC 0.1.2
+
+* `inst/extdata/salmonella_example.rds` and the Salmonella vignette now use the
+  published `ro_min = 0.95` motifs. They were built from the older 0.90 run, where
+  the UIDs differ: `MOTIF|Structural_rearrangement|16` is the 0.55 Mbp Typhi
+  inversion at 0.90 but the recurrent 2.26 Mbp inversion at 0.95. Carrier counts
+  change from 361 to 357 (0.86 Mbp) and from 68 to 67 (2.26 Mbp).
+* The vignette reads motif UIDs from the example data and no longer hard-codes them.
+* New `svmc_motif_by_span()` finds a motif by its median span, and optionally its
+  carrier count, and stops unless exactly one matches.
+* New `data-raw/make_salmonella_example.R` rebuilds the example, and
+  `tests/testthat/test-salmonella-example.R` checks its UIDs against a fresh
+  grouping.
+
 # SVMC 0.1.1
 
 * **The packaged pipeline now reproduces the published results.** Ten functions
